@@ -7,7 +7,7 @@
 # SECONDS per target (default 60, the CI smoke); TARGETs default to all. Corpora are seeded from the golden files and
 # the tests (rust/fuzz/corpus/<target>/seed-*), then grow with what libFuzzer finds. A crash, a timeout (10 s on one
 # input) or a failed property stops the run with the reproducer under rust/fuzz/artifacts/<target>/; reproduce with
-#   cargo +nightly fuzz run <target> rust/fuzz/artifacts/<target>/<file>
+#   cargo +nightly-2026-08-21 fuzz run <target> rust/fuzz/artifacts/<target>/<file>   (FUZZ_TOOLCHAIN below)
 # Needs: rustup's nightly toolchain and cargo-fuzz (cargo install cargo-fuzz). Set CARGO_TARGET_DIR to build
 # elsewhere than rust/fuzz/target.
 set -euo pipefail
@@ -89,18 +89,22 @@ put("ledger-request", reqs)
 print("verify-fuzz: seeded " + ", ".join(f"{p.name} {len(list(p.glob('seed-*')))}" for p in sorted(corpus.iterdir())))
 PY
 
+# A dated nightly, not whatever is newest: a new nightly can stop the targets building (2026-12-07's did), and that
+# must be a deliberate bump, never a red run nobody caused. Kani pins its own. CI installs this same one.
+toolchain="${FUZZ_TOOLCHAIN:-nightly-2026-08-21}"
 fail=0
 for t in "${targets[@]}"; do
     mkdir -p "$fuzz/corpus/$t"
     log="$(mktemp)"
     echo "verify-fuzz: $t for ${seconds}s"
-    if (cd "$fuzz" && cargo +nightly fuzz run "$t" "corpus/$t" -- \
+    if (cd "$fuzz" && cargo "+$toolchain" fuzz run "$t" "corpus/$t" -- \
         -max_total_time="$seconds" -timeout=10 -rss_limit_mb=2048 -print_final_stats=1) >"$log" 2>&1; then
         runs=$(grep -m1 '^stat::number_of_executed_units' "$log" | awk '{print $2}')
         echo "verify-fuzz: $t ok, ${runs:-?} execs ($(( ${runs:-0} / (seconds > 0 ? seconds : 1) ))/s)"
     else
         echo "verify-fuzz: $t FAILED" >&2
-        grep -E 'panicked|ERROR|SUMMARY|Test unit written|assertion' "$log" | head -20 >&2
+        # a crash's summary, or the compiler's own errors when the target didn't build
+        grep -E 'panicked|ERROR|SUMMARY|Test unit written|assertion|^error|^warning: unused|-->' "$log" | head -30 >&2
         fail=1
     fi
     rm -f "$log"

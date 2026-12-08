@@ -9,6 +9,11 @@ workflow publishes the section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Changed
+- The fuzz smoke run uses one dated nightly (`FUZZ_TOOLCHAIN`, default nightly-2026-08-21) in CI and locally, so a new
+  nightly can't break it unannounced (2026-12-07's stopped the targets building); a failed build now prints the
+  compiler's errors. `verify.yml` runs on branch pushes only, not on a release tag whose commit already passed it.
+
 ## [0.3.5] - 2026-12-08
 
 ### Added

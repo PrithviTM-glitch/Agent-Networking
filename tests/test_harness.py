@@ -2,6 +2,7 @@
 the release workflow takes from CHANGELOG.md, what it publishes, and the version every command reports."""
 
 import os
+import re
 import subprocess
 import sys
 
@@ -435,3 +436,14 @@ def test_verify_diffs_the_whole_push_and_runs_everything_when_it_cant(tmp_path):
     assert verify_changes(repo, "0" * 40, head) == every
     assert verify_changes(repo, "1234567" * 5 + "12345", head) == every
     assert verify_changes(repo, "", head) == every
+
+
+def test_the_fuzz_nightly_is_pinned_once():
+    """The fuzz smoke run uses one dated nightly, the same in CI and locally: a newest-nightly install let 2026-12-07's
+    nightly break the build with no change of ours. A bump changes both or the test fails."""
+    script = (ROOT / "scripts" / "verify-fuzz.sh").read_text()
+    workflow = (ROOT / ".github" / "workflows" / "verify.yml").read_text()
+    pinned = re.search(r"FUZZ_TOOLCHAIN:-(nightly-\d{4}-\d{2}-\d{2})", script)
+    assert pinned, "verify-fuzz.sh must default FUZZ_TOOLCHAIN to a dated nightly"
+    installs = re.findall(r"rustup toolchain install (\S+)", workflow)
+    assert installs == [pinned[1]], f"verify.yml installs {installs}, verify-fuzz.sh uses {pinned[1]}"

@@ -5,6 +5,8 @@ name: verify
 # hide rot. Each job runs scripts/verify.sh <job>, the same command as locally.
 on:
   push:
+    # branches only: a tag points at a commit that already passed here on staging and main
+    branches: ["**"]
   pull_request:
   schedule:
     - cron: "23 5 * * 1"  # Mondays 05:23 UTC
@@ -58,7 +60,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install nightly --profile minimal
+      - run: rustup toolchain install nightly-2026-08-21 --profile minimal  # = FUZZ_TOOLCHAIN in verify-fuzz.sh
       - run: cargo install cargo-fuzz --version 0.13.2 --locked
       - run: scripts/verify.sh fuzz-smoke  # 60 s per target
   kani:
