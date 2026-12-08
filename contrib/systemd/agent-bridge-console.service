@@ -1,0 +1,19 @@
+# agent-bridge's admin console as a user service, so it is up after every login or reboot: the web page, its API
+# (docs/API.md) and /metrics on 127.0.0.1:10000. Install it yourself, it is never installed for you:
+#   cp contrib/systemd/agent-bridge-console.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now agent-bridge-console
+# Add --headless to ExecStart for the API without the page.
+[Unit]
+Description=agent-bridge admin console (page, API and /metrics on 127.0.0.1:10000)
+After=default.target
+
+[Service]
+ExecStart=%h/.local/bin/agent-bridge-console
+# Usage stats links: uncomment and set to your Prometheus and Grafana (see the README's Admin console section).
+#Environment=AGENT_BRIDGE_PROMETHEUS_URL=http://127.0.0.1:19091
+#Environment=AGENT_BRIDGE_GRAFANA_URL=http://127.0.0.1:3001
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

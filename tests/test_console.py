@@ -107,21 +107,30 @@ def refused(path, body, want):
 class Events:
     """The console's SSE stream, collected on a thread."""
 
-    def __init__(self):
-        self.items = []
+    def __init__(self, query="", headers=None):
+        self.items, self.ids = [], []
         self.c = http.client.HTTPConnection("127.0.0.1", WEB, timeout=60)
-        self.c.request("GET", "/api/stream", headers={"Host": HOST, "X-Admin-Token": state["token"]})
+        h = {"Host": HOST, "X-Admin-Token": state["token"], **(headers or {})}
+        self.c.request("GET", "/api/stream" + (f"?{query}" if query else ""), headers=h)
         self.r = self.c.getresponse()
         assert self.r.status == 200
         threading.Thread(target=self.run, daemon=True).start()
 
     def run(self):
+        event_id = None
         try:
             for line in self.r:
-                if line.startswith(b"data: "):
+                if line.startswith(b"id: "):
+                    event_id = line[4:].strip().decode()
+                elif line.startswith(b"data: "):
+                    self.ids.append(event_id)
                     self.items.append(json.loads(line[6:]))
+                    event_id = None
         except (OSError, ValueError):
             pass
+
+    def close(self):
+        self.c.close()
 
     def find(self, pred, timeout=10):
         return wait_for(lambda: next((e for e in self.items if pred(e)), None), timeout)
@@ -554,6 +563,79 @@ def test_agents():
     assert [j for j in req("GET", "/api/state")[1]["jobs"] if j["id"] == jid][0]["state"] == "exit 0"
     plain.kill()
     print("agents ok")
+
+
+def test_agent_rooms_and_dm_peers():
+    """/api/agent lists the agent's rooms with each room's newest post (an excerpt), and the agents it exchanged DMs
+    with, newest first, for a terminal client (CommandCenterTUI)."""
+    carol = _native.Bus.register("carol", [], False)
+    dave = _native.Bus.register("dave", [], False)
+    try:
+        for room in ("rone", "rtwo"):
+            carol.join(room)
+        dave.join("rone")
+        dave.say("rone", "first in one")
+        carol.say("rone", "x" * 300)
+        carol.say("rtwo", "only in two")
+        carol.dm(dave.addr, "hi dave")
+        dave.dm(carol.addr, "hi carol")
+
+        def detail():
+            p = req("GET", f"/api/agent?addr={carol.addr}")[1]
+            ok = p.get("dm_peers") and all(r["last_post"] for r in p.get("rooms", []))
+            return ok and len(p["rooms"]) == 2 and p["dm_peers"][0]["direction"] == "in" and p
+
+        p = wait_for(detail)
+        assert p, req("GET", f"/api/agent?addr={carol.addr}")[1]
+        rooms = {r["room"]: r["last_post"] for r in p["rooms"]}
+        assert rooms["rone"]["from"] == carol.addr and len(rooms["rone"]["excerpt"]) == 200, rooms
+        assert rooms["rone"]["excerpt"].endswith("…") and rooms["rone"]["id"], rooms
+        assert rooms["rtwo"]["excerpt"] == "only in two", rooms
+        assert [(x["addr"], x["direction"]) for x in p["dm_peers"]] == [(dave.addr, "in")], p["dm_peers"]
+        assert p["dm_peers"][0]["last_ts"] > 0
+    finally:
+        for b in (carol, dave):
+            b.leave()
+
+
+def test_stream_filters_and_resume():
+    """/api/stream for terminal clients: every event has an id, ?kinds= and ?room= filter, and a reconnect with
+    Last-Event-ID replays exactly what was missed; an id that is gone (or another console run's) gets one reset."""
+    rooms_only = Events("kinds=msg&room=sa")
+    ok("/api/send", {"kind": "room", "target": "sa", "text": "to sa"})
+    ok("/api/send", {"kind": "room", "target": "sb", "text": "to sb"})
+    ok("/api/send", {"kind": "dm", "target": "bob-1", "text": "a dm"})
+    ok("/api/send", {"kind": "room", "target": "sa", "text": "sa again"})
+    # events go out in order, so once "sa again" is in, "to sb" and the dm were dropped, not still on their way
+    assert rooms_only.find(lambda e: e["kind"] == "msg" and e["msg"]["body"] == "sa again")
+    assert [e["msg"]["body"] for e in rooms_only.items] == ["to sa", "sa again"], rooms_only.items
+    first = Events("kinds=msg")
+    ok("/api/send", {"kind": "room", "target": "sa", "text": "mark"})
+    mark = first.find(lambda e: e["kind"] == "msg" and e["msg"]["body"] == "mark")
+    assert mark, first.items
+    mark_id = first.ids[first.items.index(mark)]
+    assert mark_id and all(first.ids), first.ids
+    first.close()
+    for n in range(3):
+        ok("/api/send", {"kind": "room", "target": "sa", "text": f"missed {n}"})
+    ok("/api/send", {"kind": "room", "target": "sb", "text": "missed elsewhere"})
+    again = Events("kinds=msg&room=sa", {"Last-Event-ID": mark_id})
+    got = wait_for(lambda: len(again.items) >= 3 and again.items)
+    assert [e["msg"]["body"] for e in got[:3]] == ["missed 0", "missed 1", "missed 2"], got
+    ok("/api/send", {"kind": "room", "target": "sa", "text": "live again"})
+    assert again.find(lambda e: e["kind"] == "msg" and e["msg"]["body"] == "live again")
+    bodies = [e["msg"]["body"] for e in again.items]
+    assert len(bodies) == len(set(bodies)) and "mark" not in bodies and "missed elsewhere" not in bodies, bodies
+    ids = [int(i.split("-")[1]) for i in again.ids]
+    assert ids == sorted(ids), "ids only grow"
+    for stale in ("deadbeef-1", "garbage", mark_id.split("-")[0] + "-999999999"):
+        gone = Events("kinds=msg", {"Last-Event-ID": stale})
+        assert gone.find(lambda e: True)["kind"] == "reset", (stale, gone.items)
+        gone.close()
+    for c in (rooms_only, again):
+        c.close()
+    assert req("GET", "/api/stream?kinds=msg,bogus")[0] == 400
+    assert req("GET", "/api/stream?room=%3Cx%3E")[0] == 400
 
 
 def test_ledgers():

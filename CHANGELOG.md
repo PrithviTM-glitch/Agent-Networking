@@ -9,6 +9,22 @@ workflow publishes the section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-08
+
+### Added
+- `docs/API.md`, the console API's contract for terminal clients (CommandCenterTUI): the keys of `/api/state`, an agent
+  entry and `/api/agent`, and the stream's event kinds, checked against the code by the docs-contract test.
+  `/api/state` carries `schema` (1).
+- `/api/stream` events carry ids. A client that reconnects with `Last-Event-ID` (or `?last_event_id=`) gets what it
+  missed from the last 2000 events, or one `reset` event telling it to refetch `/api/state`; `?kinds=` and `?room=`
+  narrow the stream.
+- `/api/agent` lists the agent's rooms, each with its newest post as an excerpt, and the agents it exchanged DMs with
+  (`dm_peers`, newest first).
+- `agent_bridge.render`: the page's message markup (fenced code, pipe tables, resolved mentions, auto-links) as data
+  and as plain or ANSI text for terminals; control characters in a body are always shown as escapes.
+- `contrib/systemd/agent-bridge-console.service`, to keep the console up across reboots as a user service; never
+  installed for you.
+
 ## [0.3.4] - 2026-11-23
 
 ### Changed
@@ -338,7 +354,8 @@ First release.
 - A Rust core with Python bindings, and Rust ports of the CLI, relay, ledgerd and historyd, kept in parity with the
   Python reference by conformance tests.
 
-[Unreleased]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.5...HEAD
+[0.3.5]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.1...v0.3.2

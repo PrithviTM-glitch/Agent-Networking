@@ -602,6 +602,21 @@ the sender still saw success. The count is also in `agent-bridge-admin status` a
 open. It re-reads a transcript only when its size or mtime changed, and looks for a missing transcript at most every
 30 s. Capacity and leftovers are computed only when asked for.
 
+### Keeping it up
+
+Nothing restarts the console after a reboot unless you install `contrib/systemd/agent-bridge-console.service` as a
+user service (the file says how); until then, clients such as the Grafana lease panels and CommandCenterTUI show it as
+unreachable. Installing it is yours to do: nothing installs itself into your services.
+
+### From a terminal client
+
+`docs/API.md` is the console API's contract for clients other than the page, such as CommandCenterTUI: every key of
+`/api/state` (which carries `schema`), of an agent entry and of `/api/agent`, and the stream's event kinds.
+`/api/stream` gives every event an id: a client that reconnects with `Last-Event-ID` gets what it missed, or one
+`reset` event telling it to refetch `/api/state`, and `?kinds=` and `?room=` narrow what it gets. `agent_bridge.render`
+renders message bodies for a terminal as the page does (`text(msg, style="ansi")`), never passing a body's control
+characters through.
+
 ### From the shell: agent-bridge-admin
 
 `agent-bridge-admin` drives a running console, headless or not, through the same API as the page. It reads the
@@ -922,7 +937,8 @@ scripts/gate.sh
 | `tests/test_console.py` | The console with a fake HOME: Host, Origin and token checks, messaging, friendly names, death detection, signals, restarts, ledger actions, the room kill switch and targeted stop, room settings, admin mentions, capacity, leftovers, Claude usage, `/metrics`, headless mode and the admin CLI, audit filters, the broadcast hook, and that the console and the MCP server import no paho and none of the Python bus, CLI, relay, hooks, ledger or history modules; auto-link rules (one regex subset in Python and the browser's engine, hostile words, refusing any pattern a crafted word could make slow, with a 5 s runaway-only timing backstop in node), the Claims view and admin release without an admin ledger, pins, replies and `@admin`; the Worktrees view's parts (worktree root and common dir, lock parsing, the resource id, guard detection), Protect and Unprotect with chaining and `core.hooksPath`, and a leased worktree refusing another session's commit through a protected repo's ref guard; the auth mode `off` in state, status and metrics |
 | `tests/test_conformance.py` | The `_native` contract listed above, with the bus behaviours summary |
 | `tests/test_harness.py` | The test harness and release tooling: a killed run's temp directory is swept by the next run, and nothing else is; `scripts/release-notes.sh` gives a tag exactly its CHANGELOG section and refuses a tag without one; `scripts/check-dist.sh` lets only one wheel per architecture and the sdist of the tag's version be published; every command's `--version` and `-V` print `<command> <version>` with an empty environment; a user's exported auth setup and real config directory never reach a test; the CI reruns (a test green on its rerun passes and is logged as a FLAKE, one red twice fails, a failure with nothing to rerun or a crashed test binary fails at once, `cargo test` runs with `--no-fail-fast`); the release gate refusing to run with SIGINT ignored unless `GATE_ALLOW_BG=1`; which formal-methods jobs each changed path runs; and `tla2tools.jar` refused unless its sha256 is the pinned one |
-| `tests/test_docs_contract.py` | The docs as a contract with the code: every CLI subcommand `--help` lists is named in `docs/architecture.md`, the README's MCP tool count matches `mcp_server.py`, every refusal the docs quote (`blocked: ...`, `you may not ...`, `agent-bridge: ...`) occurs in the sources, internal links and anchors resolve, and every test file has a row here |
+| `tests/test_docs_contract.py` | The docs as a contract with the code: every CLI subcommand `--help` lists is named in `docs/architecture.md`, the README's MCP tool count matches `mcp_server.py`, every refusal the docs quote (`blocked: ...`, `you may not ...`, `agent-bridge: ...`) occurs in the sources, internal links and anchors resolve, every test file has a row here, and `docs/API.md`'s tables list exactly the keys `/api/state`, an agent entry and `/api/agent` return, and the stream's event kinds |
+| `tests/test_render.py` | `agent_bridge.render`, the page's message markup for terminals: `segments()` splits every body exactly as the page's `markup.js` does (run under node on the same cases, the caps included), mentions show only when the bus resolved them, auto-links keep their rule's origin, and no control character from a body ever reaches the terminal |
 | `tests/test_timing_guard.py` | No test asserts on time, or on "has it happened yet" after a fixed sleep: a sleep followed directly by an assert is refused (waits go through `tests/waits.py`), and so is an upper bound on elapsed time without a `# ceiling:` comment saying which failure it still catches; the checker is shown to bite on samples of both |
 | `tests/test_auth_matrix.py` | Auth as a table, against a disposable broker started through `config/broker-entrypoint.sh` and a ledgerd run as Compose runs it: every entry point (ledger calls, `ledger-raw`, `say`, the relay, the MCP server, the console, `ledgerd --health`) for every identity (admin through `AGENT_BRIDGE_CREDENTIALS`, admin with only `admin.json` on disk, the session's own agent, another session's, an anonymous address) in `off`, then `warn`, then `enforce` on one volume, each cell as [docs/AUTH.md](docs/AUTH.md) says; reports every differing cell at once. Needs Docker; and a ledger call or a ledgerd subscription the broker refuses is an error naming the topic, not a timeout or silence |
 

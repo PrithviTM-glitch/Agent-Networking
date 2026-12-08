@@ -11,7 +11,8 @@ from urllib.parse import parse_qs, urlsplit
 import agent_bridge
 
 from .. import _native, config
-from ..errors import HistoryError
+from ..errors import BridgeError, HistoryError
+from ..validation import check_ident
 from . import actions, admin, auth, capacity, events, kill, leaks, links, metrics, processes, sessions, usage, worktrees
 from .processes import ERRORS, Refused
 
@@ -29,16 +30,29 @@ CSP = (
 )
 REQUEST_MAX = 256 * 1024
 DMS_SHOWN = 200
+# /api/state's shape, documented in docs/API.md: additions keep it, a removed or changed key bumps it
+STATE_SCHEMA = 1
+ROOMS_SHOWN = 50
+EXCERPT = 200
 
 
 def agent_detail(query):
     v = sessions.find(query)
-    out = {"agent": v, "activity": sessions.activity(v["session"]) if v["session"] else [], "dms": [], "ledger": None}
+    out = {
+        "agent": v,
+        "activity": sessions.activity(v["session"]) if v["session"] else [],
+        "dms": [],
+        "dm_peers": [],
+        "rooms": [],
+        "ledger": None,
+    }
     if v["addr"]:
         try:
             out["dms"] = admin.with_ids(_native.history_call("dms", as_=v["addr"], last=DMS_SHOWN)["messages"])
+            out["dm_peers"] = dm_peers(v["addr"], out["dms"])
         except HistoryError as e:
             out["dms_error"] = str(e)
+        out["rooms"] = room_activity(v["addr"], v.get("rooms") or [])
         try:
             out["ledger"] = admin.ledger_of(v["addr"], admin.dump())
         except Refused as e:
@@ -46,8 +60,72 @@ def agent_detail(query):
     return out
 
 
+def dm_peers(addr, dms):
+    """Everyone addr exchanged DMs with in dms, newest first: the last message's time and its direction."""
+    peers = {}
+    for m in dms:
+        to = m.get("topic", "").removeprefix("inbox/").split("/")[0]
+        sent = m.get("from") == addr
+        peer = to if sent else m.get("from")
+        if not peer or peer == addr:
+            continue
+        if peer not in peers or m.get("ts", 0) > peers[peer]["last_ts"]:
+            peers[peer] = {"addr": peer, "last_ts": m.get("ts", 0), "direction": "out" if sent else "in"}
+    return sorted(peers.values(), key=lambda p: -p["last_ts"])
+
+
+def room_activity(addr, rooms):
+    """The rooms addr is in, each with its newest post (an excerpt), at most ROOMS_SHOWN of them."""
+    out = []
+    for room in rooms[:ROOMS_SHOWN]:
+        row = {"room": room, "last_post": None}
+        try:
+            last = _native.history_call("room", as_=addr, room=room, last=1)["messages"]
+        except HistoryError as e:
+            row["error"] = str(e)
+        else:
+            if last:
+                m = admin.with_ids(last)[0]
+                body = m.get("body", "")
+                row["last_post"] = {
+                    "id": m.get("id"),
+                    "ts": m.get("ts"),
+                    "from": m.get("from"),
+                    "excerpt": body if len(body) <= EXCERPT else body[: EXCERPT - 1] + "…",
+                }
+        out.append(row)
+    return out
+
+
+KINDS = {"agents", "audit", "broker", "job", "msg", "pin", "room"}
+
+
+def stream_filter(query):
+    """The events a stream keeps: ?kinds=a,b (default all) and ?room=R, which narrows msg, pin and room events to
+    room R and leaves the other kinds alone."""
+    kinds = {k for k in query.get("kinds", "").split(",") if k} or KINDS
+    if bad := kinds - KINDS:
+        raise BridgeError(f"kinds: unknown {', '.join(sorted(bad))} (known: {', '.join(sorted(KINDS))})")
+    room = query.get("room")
+    if room is not None:
+        room = check_ident(room, "room")
+
+    def room_of(e):
+        if e["kind"] == "msg":
+            topic = e["msg"].get("topic", "")
+            return topic[5:] if topic.startswith("room/") else None
+        if e["kind"] == "pin":
+            return e.get("room")
+        if e["kind"] == "room":
+            return (e.get("info") or {}).get("room")
+        return room
+
+    return lambda e: e["kind"] in kinds and (room is None or room_of(e) == room)
+
+
 def state(_query):
     return {
+        "schema": STATE_SCHEMA,
         "agents": sessions.entities(),
         "messages": admin.backlog(),
         "audit": actions.audit_tail(),
@@ -121,7 +199,9 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
         try:
             if url.path == "/api/stream":
-                return self.stream()
+                return self.stream(
+                    stream_filter(query), self.headers.get("Last-Event-ID") or query.get("last_event_id")
+                )
             if url.path in READS:
                 return self.json(200, READS[url.path](query))
         except ERRORS as e:
@@ -184,16 +264,30 @@ class Handler(BaseHTTPRequestHandler):
     def json(self, code, obj):
         self.reply(code, json.dumps(obj).encode(), "application/json")
 
-    def stream(self):
-        q = events.subscribe()
+    def stream(self, keep, after):
+        """Server-sent events, each with an id. after (Last-Event-ID, or ?last_event_id= for a client that can't
+        set headers) replays what the client missed; when that is gone from the ring, one {"kind": "reset"} event
+        tells it to refetch /api/state. keep (stream_filter) drops events the client did not ask for."""
+        q, missed = events.subscribe(after)
         self.head(200, "text/event-stream")
         self.end_headers()
         try:
+            if missed is None:
+                reset = {"kind": "reset", "reason": "events since Last-Event-ID are gone: refetch /api/state"}
+                self.wfile.write(f"data: {json.dumps(reset)}\n\n".encode())
+            for item in missed or []:
+                if keep(item[1]):
+                    self.wfile.write(f"id: {item[0]}\ndata: {item[2]}\n\n".encode())
+            self.wfile.flush()
             while events.subscribed(q):
                 try:
-                    chunk = f"data: {q.get(timeout=15)}\n\n".encode()
+                    event_id, event, data = q.get(timeout=15)
                 except queue.Empty:
                     chunk = b": ping\n\n"
+                else:
+                    if not keep(event):
+                        continue
+                    chunk = f"id: {event_id}\ndata: {data}\n\n".encode()
                 self.wfile.write(chunk)
                 self.wfile.flush()
         except OSError:
