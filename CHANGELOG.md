@@ -9,7 +9,14 @@ workflow publishes the section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-08
+
+### Fixed
+- serde, serde_core and serde_derive 1.0.229 were yanked from crates.io: the workspace pins 1.0.230 now. The locked
+  builds still worked, but any fresh resolution failed (the fuzz crate's, since it had no committed lockfile).
+
 ### Changed
+- `rust/fuzz/Cargo.lock` is committed, so CI fuzzes exactly the dependencies tested locally.
 - The fuzz smoke run uses one dated nightly (`FUZZ_TOOLCHAIN`, default nightly-2026-08-21) in CI and locally, so a new
   nightly can't break it unannounced (2026-12-07's stopped the targets building); a failed build now prints the
   compiler's errors. `verify.yml` runs on branch pushes only, not on a release tag whose commit already passed it.
@@ -359,7 +366,8 @@ First release.
 - A Rust core with Python bindings, and Rust ports of the CLI, relay, ledgerd and historyd, kept in parity with the
   Python reference by conformance tests.
 
-[Unreleased]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.6...HEAD
+[0.3.6]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/PrithviTM-glitch/Agent-Networking/compare/v0.3.2...v0.3.3
